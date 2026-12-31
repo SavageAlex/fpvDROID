@@ -55,6 +55,10 @@ To try changes before they are released, get `fpvdroid-main.apk` from the
 [main pre-release](https://github.com/Auburn/fpvDROID/releases/tag/main-latest). You can swap between it and the
 releases without losing your settings.
 
+### Meta Quest 3
+
+Experimental, to build yourself: [fpvDROID on a Meta Quest 3](docs/quest.md).
+
 ### Windows, Linux and macOS
 
 | Your computer | Download |

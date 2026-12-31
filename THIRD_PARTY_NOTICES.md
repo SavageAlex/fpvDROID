@@ -352,6 +352,12 @@ own sources with that one.
   license's text comes with every package as `LICENSE-libusb.txt`, and with [its
   sources](https://github.com/libusb/libusb/blob/v1.0.30/COPYING) ([building](docs/desktop.md#building)).
 
+## OpenXR loader
+
+In the build for a Meta Quest only (`native/cmake/openxr.cmake` fetches it):
+[OpenXR-SDK](https://github.com/KhronosGroup/OpenXR-SDK), Copyright (c) 2017-2026 The Khronos Group Inc., used under the MIT
+license (its loader is Apache-2.0 or MIT), with JsonCpp (MIT), jnipp (MIT) and android-jni-wrappers (BSL-1.0) in it.
+
 ## Inter
 
 The desktop app's typeface: `desktop/assets/fonts/Inter-Regular.ttf` and `Inter-Medium.ttf`, from

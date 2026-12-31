@@ -139,6 +139,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         fun onOpenDevFolder() {}
         /** A finger has come down somewhere on the menu. */
         fun onTouched() {}
+        /** On a Meta Quest: the picture in VR ([VrActivity]). */
+        fun onVr() {}
         fun onStatusAction()
         fun onClose()
         /**
@@ -624,6 +626,11 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         for (v in brightnessRows) p.addView(v)
         showRows(s.brightnessSet, brightnessRows)
         p.addView(divider(context))
+        if (BuildConfig.QUEST) {   // a headset of its own, not one that holds a phone
+            p.addView(SettingRow(context, str(R.string.vr), str(R.string.vr_detail),
+                PillButton(context, str(R.string.vr_enter)).apply { setOnClickListener { on.onVr() } }))
+            return p
+        }
         p.addView(SettingRow(context, str(R.string.goggles), str(R.string.goggles_detail),
             Toggle(context, s.goggles) { v ->
                 s.goggles = v

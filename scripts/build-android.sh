@@ -3,6 +3,7 @@
 #   scripts/build-android.sh           -> android/app/build/outputs/apk/debug/app-debug.apk
 #   scripts/build-android.sh release   -> android/app/build/outputs/apk/release/app-release.apk, signed with the
 #                                         release key when FPVDROID_KEYSTORE is set, else with the debug key
+# Anything after that goes to Gradle: scripts/build-android.sh release -Pquest is the build for a Meta Quest (docs/quest.md)
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 type=${1:-debug}
@@ -11,5 +12,5 @@ case $type in
   release) task=assembleRelease ;;
   *) echo "usage: $0 [debug|release]" >&2; exit 2 ;;
 esac
-cd "$ROOT/android" && gradle --no-daemon -q "$task"
+cd "$ROOT/android" && gradle --no-daemon -q "$task" "${@:2}"
 ls -la "$ROOT/android/app/build/outputs/apk/$type/app-$type.apk"

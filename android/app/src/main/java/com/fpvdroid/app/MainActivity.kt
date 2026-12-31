@@ -40,11 +40,18 @@ import kotlin.math.roundToInt
  * the chosen channel (NO SIGNAL before there is one).
  *
  * USB stream test (for the first hardware check):  adb shell am start -n com.fpvdroid.app/.MainActivity --es mode usbtest
+ *
+ * On a Meta Quest this is the panel in the headset's home, and [VrActivity] the same with the picture in VR.
  */
-class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
-    private val ui = Handler(Looper.getMainLooper())
-    private val engine = Engine.get()
-    private lateinit var settings: Settings
+open class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
+    protected val ui = Handler(Looper.getMainLooper())
+    protected val engine = Engine.get()
+    protected lateinit var settings: Settings
+        private set
+    /** Nothing of this activity's own window is seen: the picture goes elsewhere, and there is no menu ([VrActivity]). */
+    protected open val immersive get() = false
+    /** How the picture is laid out on the Surface. */
+    protected open val viewWanted get() = settings.view
     private val words = StatusWords(this)
     private lateinit var dvr: DvrControl
     private lateinit var dev: DevTools
@@ -122,6 +129,11 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (!immersive && VrActivity.showing && intent.action == UsbManager.ACTION_USB_DEVICE_ATTACHED) {
+            // Android starts the app for an adapter plugged in again: the VR screen has seen it too, and stays
+            finish()
+            return
+        }
         settings = Settings(this)
         dvr = DvrControl(engine, Recorder.get(this), settings, ui, finished = { result ->
             if (foreground) {
@@ -149,10 +161,13 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         showChannel()
         loadOsdFont()
         engine.setBackdrop(true, true)
+        // the headset's compositor puts a panel or a VR layer together itself: there is no buffer the display shows
+        if (BuildConfig.QUEST) engine.setDebugEnv("KP_FRONT_BUFFER", "0")
         buildUi()
         mic = MicSwitch(this, settings, engine::log) { menu.syncDvr() }
         updates = UpdatePopup(this, settings, ui, engine::log)
-        updates.check { !menu.pictureFull }   // (as it is behind an open menu while a View slider is held)
+        if (immersive) closeMenu()
+        else if (!BuildConfig.QUEST) updates.check { !menu.pictureFull }   // (as it is behind an open menu while a View slider is held)
         dvr.findEncoders()
         matchDisplay()   // Max screen Hz holds the display's fastest mode with or without a picture
         link = UsbLink(this, engine, settings, this)
@@ -291,6 +306,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     override fun onDestroy() {
+        if (!::link.isInitialized) return super.onDestroy()   // (onCreate left at once)
         dvr.close()
         dev.close()
         usbCheck.close()
@@ -305,7 +321,28 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     override fun onBackPressed() {
         if (menu.isOpen) {
             @Suppress("DEPRECATION") super.onBackPressed()
-        } else openMenu()
+        } else onLeavePicture()
+    }
+
+    /** Back from the picture. */
+    protected open fun onLeavePicture() = openMenu()
+
+    /** The adapter and the screen are let go of, for the activity that takes over ([VrActivity], or this one after it). */
+    protected fun handOver() {
+        ui.removeCallbacks(poll)
+        surfaceOwner = null
+        engine.setSurface(null)
+        link.stop()
+        mode = null
+        wasUp = false
+    }
+
+    override fun onVr() {
+        engine.log("vr: entering")
+        handOver()
+        startActivity(Intent(this, VrActivity::class.java).setAction(Intent.ACTION_MAIN)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        finishAndRemoveTask()
     }
 
     // ---------------------------------------------------------------------------------------- settings -> native
@@ -335,7 +372,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      * its shape, or the channel's system changed.
      */
     private fun applyView() {
-        val view = settings.view
+        val view = viewWanted
         if (view == viewGiven) return
         engine.setView(view)
         if (view.aspect != viewGiven?.aspect && ::menu.isInitialized) menu.requestLayout()   // the preview takes its shape
@@ -350,6 +387,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
 
     /** The picture's own brightness while it fills the screen ([Settings.pictureBrightness]); the phone's in the menu. */
     private fun applyBrightness() {
+        if (immersive) return
         val to = if (menu.pictureFull) settings.pictureBrightness else WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         val lp = window.attributes
         if (lp.screenBrightness == to) return
@@ -784,6 +822,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      * 60 and 120 Hz asked for 59.94 goes to 60, which neither matches nor is fast.
      */
     private fun matchDisplay() {
+        if (immersive) return   // (OpenXR is asked: XrScreen)
         val ask = refreshOverride ?: if (settings.maxScreenHz) RefreshAsk.MAX else RefreshAsk.FIELD
         holdMode(if (ask == RefreshAsk.MAX) fastestMode() else null)
         if (Build.VERSION.SDK_INT < 30) return
@@ -858,6 +897,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
      * was closed: an open menu can hold it at a faster one.
      */
     private fun tellRefresh() {
+        if (immersive) return
         val hz = shownOn()?.mode?.refreshRate ?: return
         if (hz != toldRefresh) {
             toldRefresh = hz
@@ -884,7 +924,8 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private fun buildUi() {
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         video = SurfaceView(this)
-        video.holder.addCallback(object : SurfaceHolder.Callback {
+        if (immersive) video.visibility = View.GONE
+        else video.holder.addCallback(object : SurfaceHolder.Callback {
             override fun surfaceCreated(h: SurfaceHolder) {
                 asked = null
                 surfaceOwner = surfaceToken
@@ -940,7 +981,7 @@ class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     }
 
     private fun openMenu() {
-        if (menu.isOpen) return
+        if (immersive || menu.isOpen) return
         menuAuto = false
         ui.removeCallbacks(hideHint)
         hint.animate().cancel()

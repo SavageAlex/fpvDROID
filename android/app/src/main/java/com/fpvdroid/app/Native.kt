@@ -108,6 +108,8 @@ interface Engine {
     fun status(): String
     /** The Surface to draw on (null: it is going away; returns once nothing draws on the old one). */
     fun setSurface(surface: Surface?)
+    /** ... with buffers of [width] x [height] whatever the Surface's own size: a VR layer's ([XrScreen]). From any thread. */
+    fun setSizedSurface(surface: Surface?, width: Int, height: Int) = setSurface(surface)
     /** Draw again (the Surface changed size). */
     fun redraw()
     /** Debug: a moving test picture in place of video (no adapter needed), for looking at the screen side alone. */
@@ -214,6 +216,7 @@ object Native : Engine {
     external override fun recording(): String
     external override fun status(): String
     external override fun setSurface(surface: Surface?)
+    external override fun setSizedSurface(surface: Surface?, width: Int, height: Int)
     external override fun redraw()
     external override fun testCard(on: Boolean)
     external override fun setDebugEnv(key: String, value: String)

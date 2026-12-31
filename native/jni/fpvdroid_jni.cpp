@@ -361,6 +361,12 @@ JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setSurface(JNIEnv *env, jcla
   g_screen->set_window(surface ? ANativeWindow_fromSurface(env, surface) : nullptr);
 }
 
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_setSizedSurface(JNIEnv *env, jclass, jobject surface, jint width,
+                                                                    jint height) {
+  if (!g_screen) return;
+  g_screen->set_window(surface ? ANativeWindow_fromSurface(env, surface) : nullptr, width, height);
+}
+
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_Native_redraw(JNIEnv *, jclass) {
   if (g_screen) g_screen->redraw();
 }

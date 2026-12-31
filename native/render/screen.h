@@ -64,10 +64,13 @@ public:
 
   // The Surface to draw on, or nullptr when it is going away. Takes the reference. Returns once the render
   // thread no longer touches the previous window: the app may destroy its Surface right after.
-  void set_window(ANativeWindow *w) {
+  // width, height: the size its buffers are to have (a VR layer's Surface: xr/xr_screen.h); 0: the window's own.
+  void set_window(ANativeWindow *w, int width = 0, int height = 0) {
     std::unique_lock<std::mutex> l(_m);
     if (_win_next_set && _win_next) ANativeWindow_release(_win_next);  // never picked up
     _win_next = w;
+    _win_next_w = width;
+    _win_next_h = height;
     _win_next_set = true;
     const uint64_t want = ++_win_seq;
     _cv.notify_all();
@@ -355,10 +358,12 @@ private:
   }
 
   // Another window, or none (nullptr). Takes the reference.
-  void take_window(ANativeWindow *w) {
+  void take_window(ANativeWindow *w, int width = 0, int height = 0) {
     drop_surface();
     if (_win) ANativeWindow_release(_win);
     _win = w;
+    _win_w = width;
+    _win_h = height;
     _surface_fails = 0;
     _surface_due = 0;
     _front.new_window();
@@ -397,7 +402,7 @@ private:
     if (!egl_up()) return surface_failed(false);
     EGLint format = 0;
     eglGetConfigAttrib(_dpy, _cfg, EGL_NATIVE_VISUAL_ID, &format);
-    ANativeWindow_setBuffersGeometry(_win, 0, 0, format);
+    ANativeWindow_setBuffersGeometry(_win, _win_w, _win_h, format);
     _surf = eglCreateWindowSurface(_dpy, _cfg, _win, nullptr);
     if (_surf == EGL_NO_SURFACE || !eglMakeCurrent(_dpy, _surf, _surf, _ctx))
       return surface_failed(alive_after("no window surface"));
@@ -510,9 +515,10 @@ private:
         held = Clock::now() < _hold_until;
         if (std::exchange(_win_next_set, false)) {
           ANativeWindow *nw = std::exchange(_win_next, nullptr);
+          const int nw_w = _win_next_w, nw_h = _win_next_h;
           const uint64_t seq = _win_seq;
           l.unlock();
-          take_window(nw);
+          take_window(nw, nw_w, nw_h);
           l.lock();
           _win_done = seq;  // (set_window need not wait for the new one's surface)
           _done.notify_all();
@@ -606,6 +612,7 @@ private:
   std::condition_variable _cv, _done;
   // handed over under _m
   ANativeWindow *_win_next = nullptr;
+  int _win_next_w = 0, _win_next_h = 0;
   bool _win_next_set = false;
   uint64_t _win_seq = 0, _win_done = 0;
   PictureHandover _handover;         // what the decoder has sent since the render thread's last look
@@ -632,6 +639,7 @@ private:
   EGLContext _ctx = EGL_NO_CONTEXT;
   EGLSurface _surf = EGL_NO_SURFACE;
   ANativeWindow *_win = nullptr;
+  int _win_w = 0, _win_h = 0;               // its buffers' size (0: its own)
   double _surface_t = 0, _surface_due = 0;  // (steady clock, s) when its surface was last made, and when the next may be
   int _surface_fails = 0;                   // surfaces that failed one after the other, none of which had lasted
   VideoRenderer _gl;

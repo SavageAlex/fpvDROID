@@ -1,0 +1,50 @@
+# The APK for a Meta Quest 3 (docs/quest.md): built by hand (Actions -> quest -> Run workflow) or on a push to a branch
+# named quest3, and kept as the run's artifact. Signed with a debug key, which the cache keeps from run to run so that
+# one build installs over the last; it does not install over the phone's releases.
+name: quest
+
+on:
+  push:
+    branches: [quest3]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Submodules
+        run: |
+          git submodule update --init third_party/libusb third_party/wifi-sdr
+          git -C third_party/wifi-sdr submodule update --init external/devourer
+
+      - uses: cachix/install-nix-action@v31
+      - uses: DeterminateSystems/magic-nix-cache-action@v15
+        with:
+          use-flakehub: false
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('android/**/*.kts', 'android/gradle.properties') }}
+          restore-keys: gradle-
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: quest-debug-key
+
+      - name: Build
+        run: nix-shell --run "scripts/build-android.sh release -Pquest"
+
+      - run: cp android/app/build/outputs/apk/release/app-release.apk fpvdroid-quest3.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fpvdroid-quest3
+          path: fpvdroid-quest3.apk
+          if-no-files-found: error

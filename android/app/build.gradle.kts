@@ -16,6 +16,9 @@ val gitCommit: String = runCatching {
     }.standardOutput.asText.get().trim()
 }.getOrNull()?.ifEmpty { null } ?: "unknown"
 
+// gradle -Pquest: the build for a Meta Quest, the same app with its picture in VR too (docs/quest.md)
+val quest = providers.gradleProperty("quest").isPresent
+
 // the Android framework jar MenuScreenshotTest runs on (see testOptions)
 val robolectricSdk: Configuration by configurations.creating
 
@@ -38,6 +41,7 @@ android {
             ?.let { (major, minor, patch) -> major.toInt() * 10000 + minor.toInt() * 100 + patch.toInt() }
             ?: error("versionName $versionName: must be X.Y.Z, with Y and Z under 100")
         buildConfigField("String", "GIT_COMMIT", "\"$gitCommit\"")
+        buildConfigField("boolean", "QUEST", "$quest")
         buildConfigField("boolean", "RELEASE_KEY", "false")   // signed with the project's release key (buildTypes)
         // phones are arm64; -Pabi=x86_64 builds for an emulator on a PC
         ndk { abiFilters += listOf((findProperty("abi") as String?) ?: "arm64-v8a") }
@@ -51,11 +55,15 @@ android {
                     "-DMIPS_OBJCOPY=${mipsPrefix}objcopy",
                     "-DDEVOURER_LOG_MAX_LEVEL=INFO",
                 )
+                if (quest) arguments += "-DFPVDROID_QUEST=ON"
                 targets += listOf("fpvdroid")
             }
         }
     }
     buildFeatures { buildConfig = true }
+    // what the headset needs in the manifest, merged over the app's own
+    if (quest) for (type in listOf("debug", "release"))
+        sourceSets.getByName(type).manifest.srcFile("src/quest/AndroidManifest.xml")
     externalNativeBuild {
         cmake {
             path = file("../../native/CMakeLists.txt")
