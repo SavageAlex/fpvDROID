@@ -100,6 +100,7 @@ class Settings(private val prefs: SharedPreferences) {
     var dvrOsd by pref("dvr_osd", true)                      // HDZero's OSD in the clips (else on screen only)
     // the phone's microphone in the clips: on only while Android allows it (MicSwitch)
     var dvrMic by pref("dvr_mic", false)
+    var micBoostDb by pref("mic_boost_db", 30f)              // on a Quest: how much louder its microphone is made (0..MIC_BOOST_MAX)
     var dvrBitrate by pref("dvr_bitrate_bps", DEFAULT_DVR_BITRATE)   // the Custom bitrate (bits/s)
     var dvrQuality by pref("dvr_quality", DvrQuality.BALANCED)
     val recordingBitrate get() = DvrBitrate(dvrQuality, dvrBitrate)
@@ -223,6 +224,7 @@ class Settings(private val prefs: SharedPreferences) {
         const val FIT = 0
         const val STRETCH = 1
         const val CROP = 2
+        const val MIC_BOOST_MAX = 48f
         const val SCALE_MIN = 0.2f
         const val SCALE_MAX = 1.5f
         const val EYE_SHIFT_MAX = 0.08f

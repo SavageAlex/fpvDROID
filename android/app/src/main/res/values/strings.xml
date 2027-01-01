@@ -376,6 +376,8 @@
     <string name="dvr_record_osd_detail">MSP overlay in the clips. Off: on screen only</string>
     <string name="dvr_mic">Record microphone</string>
     <string name="dvr_mic_detail">Adds phone microphone audio to recording</string>
+    <string name="dvr_mic_boost">Microphone volume</string>
+    <string name="dvr_mic_boost_detail">+%1$d dB, from the next recording on</string>
     <string name="dvr_mic_not_allowed">fpvDROID isn\'t allowed to use the microphone, so recordings have no sound. You can allow it in Android\'s app settings</string>
     <string name="dvr_quality">Quality</string>
     <string name="dvr_quality_detail">Recording bitrate</string>

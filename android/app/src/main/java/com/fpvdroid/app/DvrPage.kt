@@ -40,6 +40,16 @@ internal class DvrPage(page: LinearLayout, private val s: Settings, private val 
             Toggle(ctx, s.dvrOsd) { s.dvrOsd = it }))
         page.addView(divider(ctx))
         page.addView(SettingRow(ctx, ctx.getString(R.string.dvr_mic), ctx.getString(R.string.dvr_mic_detail), micToggle))
+        if (BuildConfig.QUEST) {
+            fun words() = ctx.getString(R.string.dvr_mic_boost_detail, Math.round(s.micBoostDb))
+            lateinit var boost: SettingRow
+            boost = SettingRow(ctx, ctx.getString(R.string.dvr_mic_boost), words(),
+                Slider(ctx, 0f, Settings.MIC_BOOST_MAX, s.micBoostDb, 30f) { v, _ ->
+                    s.micBoostDb = v
+                    boost.detailView.text = words()
+                }.sized(page.dpi(216f)))
+            page.addView(boost)
+        }
         page.addView(divider(ctx))
         page.addView(SettingRow(ctx, ctx.getString(R.string.dvr_quality), ctx.getString(R.string.dvr_quality_detail), bitrateButton))
         page.addView(divider(ctx))

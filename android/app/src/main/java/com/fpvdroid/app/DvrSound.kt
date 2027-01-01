@@ -154,6 +154,7 @@ internal class MicSound private constructor(private val record: AudioRecord, pri
     fun close() {
         hush()
         listener.join(STOP_MS)
+        if (gain != null) Log.i("fpvDROID", "DVR: $gain")
         runCatching { record.release() }
         runCatching { codec.release() }
     }
@@ -187,11 +188,7 @@ internal class MicSound private constructor(private val record: AudioRecord, pri
                 Log.i("fpvDROID", "DVR: microphone source ${record.audioSource}, unprocessed offered: $raw")
                 plain(record.audioSessionId)
             }
-            val gain = when (if (BuildConfig.QUEST) record.audioSource else MediaRecorder.AudioSource.MIC) {
-                MediaRecorder.AudioSource.UNPROCESSED -> SoundGain(8f)        // (18 dB: Android has it that much quieter)
-                MediaRecorder.AudioSource.VOICE_RECOGNITION -> SoundGain(2f)
-                else -> null
-            }
+            val gain = if (BuildConfig.QUEST) SoundGain(Settings(context).micBoostDb) else null
             var codec: MediaCodec? = null
             try {
                 codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
@@ -220,24 +217,42 @@ internal class MicSound private constructor(private val record: AudioRecord, pri
     }
 }
 
-/** Sound made [times] louder, and as much less than that as keeps its peaks within [MOST]: back to it over a second or so. */
-internal class SoundGain(private val times: Float) {
+/**
+ * Sound made [db] louder, and as much less than that as keeps its peaks within [MOST]: back to it in a second or two.
+ * What is below hearing goes first (wind, and a microphone's own offset), or it would take all the room there is.
+ */
+internal class SoundGain(private val db: Float) {
+    private val times = Math.pow(10.0, db / 20.0).toFloat()
+    private var last = 0f   // the sample before, as it came and as it was let through
+    private var through = 0f
     private var peak = 0f
+    private var sum = 0.0   // of the squares of what was let through, and how many: for the log
+    private var count = 0L
 
     /** The first [samples] in [pcm] (16 bits each), whatever its position, which stays. */
     fun raise(pcm: ByteBuffer, samples: Int) {
         val at = pcm.duplicate().order(ByteOrder.nativeOrder())
         for (i in 0 until samples) {
-            val loud = at.getShort(i * 2) * times
+            val now = at.getShort(i * 2).toFloat()
+            through = now - last + PASS * through
+            last = now
+            sum += through * through
+            val loud = through * times
             peak = maxOf(abs(loud), peak * FALL)
             val out = if (peak > MOST) loud * (MOST / peak) else loud
             at.putShort(i * 2, out.toInt().toShort())
         }
+        count += samples
     }
+
+    /** How loud the microphone itself was, for the log. */
+    override fun toString() = "microphone level %.0f dB, boost %.0f dB".format(java.util.Locale.US,
+        if (count > 0 && sum > 0) 10 * Math.log10(sum / count) - 90.3 else -99.0, db)
 
     private companion object {
         const val MOST = 29_000f
-        const val FALL = 0.99998f   // a sample: to 0.4 of it in a second
+        const val FALL = 0.99994f   // a sample: by 25 dB in a second
+        const val PASS = 0.992f     // from 60 Hz up
     }
 }
 
