@@ -14,8 +14,11 @@ permissions:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    env:
+      # where Gradle makes and looks for the debug key: a folder of its own, so that the cache below finds it
+      ANDROID_USER_HOME: ${{ github.workspace }}/../quest-key
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
 
       - name: Submodules
         run: |
@@ -27,23 +30,29 @@ jobs:
         with:
           use-flakehub: false
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-${{ hashFiles('android/**/*.kts', 'android/gradle.properties') }}
           restore-keys: gradle-
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
-          path: ~/.android/debug.keystore
-          key: quest-debug-key
+          path: ${{ github.workspace }}/../quest-key/debug.keystore
+          key: quest-debug-key-2
+
+      - run: mkdir -p "$ANDROID_USER_HOME"
 
       - name: Build
         run: nix-shell --run "scripts/build-android.sh release -Pquest"
 
+      # the same from build to build, or the headset refuses the update
+      - name: The key it is signed with
+        run: keytool -list -v -keystore "$ANDROID_USER_HOME/debug.keystore" -storepass android | grep SHA256
+
       - run: cp android/app/build/outputs/apk/release/app-release.apk fpvdroid-quest3.apk
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: fpvdroid-quest3
           path: fpvdroid-quest3.apk
