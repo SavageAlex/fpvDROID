@@ -3,7 +3,7 @@
 The same app, built with `-Pquest`. In the headset's home it is a panel, with the menu as on a phone. **View → Enter VR**
 shows the picture alone, in front of your eyes and following your head, as in FPV goggles.
 
-**Not tried on a headset yet.** The VR code has been run against a stand-in for OpenXR on a computer only.
+**Experimental.** It runs on a Quest 3, with a TP-Link Archer T3U Plus; little of it has been tried there so far.
 
 ## What you need
 

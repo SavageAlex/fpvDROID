@@ -137,6 +137,9 @@ private:
       if (!has(name)) return fail((std::string("this headset's OpenXR has no ") + name).c_str());
     _has_refresh = has(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
     _has_perf = has(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
+    _has_layout = has(XR_FB_COMPOSITION_LAYER_IMAGE_LAYOUT_EXTENSION_NAME);
+    if (_has_layout) use.push_back(XR_FB_COMPOSITION_LAYER_IMAGE_LAYOUT_EXTENSION_NAME);
+    else KP_LOGW("vr: no %s: the picture may be upside down", XR_FB_COMPOSITION_LAYER_IMAGE_LAYOUT_EXTENSION_NAME);
     if (_has_refresh) use.push_back(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
     if (_has_perf) use.push_back(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
 
@@ -336,6 +339,11 @@ private:
     buttons(now, dt, t.predictedDisplayTime);
 
     XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    // A Surface's buffers have their top row first, and with OpenGL ES the compositor takes a layer's first row for the
+    // bottom one: without this the picture is upside down.
+    XrCompositionLayerImageLayoutFB layout{XR_TYPE_COMPOSITION_LAYER_IMAGE_LAYOUT_FB};
+    layout.flags = XR_COMPOSITION_LAYER_IMAGE_LAYOUT_VERTICAL_FLIP_BIT_FB;
+    if (_has_layout) quad.next = &layout;
     quad.space = _follows ? _head : _room;
     quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
     quad.subImage.swapchain = _swapchain;
@@ -423,7 +431,7 @@ private:
   bool _over = false;     // the headset asked for the end
   bool _running = false;  // between xrBeginSession and xrEndSession
   bool _focused = false;  // the controllers are ours
-  bool _has_refresh = false, _has_perf = false;
+  bool _has_refresh = false, _has_perf = false, _has_layout = false;
 
   XrInstance _instance = XR_NULL_HANDLE;
   XrSystemId _system = XR_NULL_SYSTEM_ID;
