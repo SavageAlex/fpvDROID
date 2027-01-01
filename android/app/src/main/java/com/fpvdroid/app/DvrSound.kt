@@ -1,7 +1,9 @@
 package com.fpvdroid.app
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.AudioTimestamp
 import android.media.MediaCodec
@@ -9,9 +11,14 @@ import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.os.SystemClock
 import android.util.Log
 import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.abs
 import kotlin.concurrent.thread
 
 private const val RATE = 48_000   // samples a second
@@ -27,7 +34,8 @@ private fun lengthNs(samples: Long) = samples * 1_000_000_000L / RATE
  * It never costs the clip its pictures or its file: nothing here throws. A failure turns the microphone off and sets
  * [failed], and the clip goes on without (more) sound.
  */
-internal class MicSound private constructor(private val record: AudioRecord, private val codec: MediaCodec) {
+internal class MicSound private constructor(private val record: AudioRecord, private val codec: MediaCodec,
+                                                private val gain: SoundGain?) {
     /** Sound is missing from the clip (logcat has why). */
     @Volatile var failed = false
         private set
@@ -71,6 +79,7 @@ internal class MicSound private constructor(private val record: AudioRecord, pri
             val bytes = record.read(buffer, minOf(buffer.capacity(), BLOCK * 2))
             if (!listening) return
             check(bytes > 0) { "AudioRecord.read: $bytes" }
+            gain?.raise(buffer, bytes / 2)
             // when the first of these samples was heard, on the pictures' clock: as the phone says, but no later than
             // they came, which is all there is to go by where it cannot say
             val came = System.nanoTime() - lengthNs(bytes / 2L)
@@ -157,12 +166,32 @@ internal class MicSound private constructor(private val record: AudioRecord, pri
 
         /** The microphone listening; null: it could not be opened (logcat has why). */
         @SuppressLint("MissingPermission")   // the setting is on only while Android allows it (MicSwitch)
-        fun start(): MicSound? = try {
+        fun start(context: Context): MicSound? = try {
             val pcm = AudioFormat.Builder().setSampleRate(RATE).setEncoding(AudioFormat.ENCODING_PCM_16BIT)
                 .setChannelMask(AudioFormat.CHANNEL_IN_MONO).build()
             // room for a second: the thread that reads it is a slow one, out of the radio's way
-            val record = AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.MIC).setAudioFormat(pcm)
+            fun open(source: Int) = AudioRecord.Builder().setAudioSource(source).setAudioFormat(pcm)
                 .setBufferSizeInBytes(RATE * 2).build()
+            // A Quest's own sound is made for speech: it takes a drone's for noise, and leaves nothing of it. So the one
+            // source that is not worked on, or (where there is none) the one for speech recognition, which Android wants
+            // without noise reduction.
+            val raw = BuildConfig.QUEST && context.getSystemService(AudioManager::class.java)
+                ?.getProperty(AudioManager.PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED) == "true"
+            val record = if (BuildConfig.QUEST) try {
+                open(if (raw) MediaRecorder.AudioSource.UNPROCESSED else MediaRecorder.AudioSource.VOICE_RECOGNITION)
+            } catch (e: Exception) {
+                Log.w("fpvDROID", "DVR: the microphone as it is cannot be had", e)
+                open(MediaRecorder.AudioSource.MIC)
+            } else open(MediaRecorder.AudioSource.MIC)
+            if (BuildConfig.QUEST) {
+                Log.i("fpvDROID", "DVR: microphone source ${record.audioSource}, unprocessed offered: $raw")
+                plain(record.audioSessionId)
+            }
+            val gain = when (if (BuildConfig.QUEST) record.audioSource else MediaRecorder.AudioSource.MIC) {
+                MediaRecorder.AudioSource.UNPROCESSED -> SoundGain(8f)        // (18 dB: Android has it that much quieter)
+                MediaRecorder.AudioSource.VOICE_RECOGNITION -> SoundGain(2f)
+                else -> null
+            }
             var codec: MediaCodec? = null
             try {
                 codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
@@ -171,7 +200,7 @@ internal class MicSound private constructor(private val record: AudioRecord, pri
                     setInteger(MediaFormat.KEY_BIT_RATE, BITRATE)
                 }, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
                 codec.start()
-                MicSound(record, codec)
+                MicSound(record, codec, gain)
             } catch (e: Exception) {
                 record.release()
                 codec?.release()
@@ -181,6 +210,34 @@ internal class MicSound private constructor(private val record: AudioRecord, pri
             Log.w("fpvDROID", "DVR: the microphone cannot be opened", e)
             null
         }
+
+        /** What Android itself may do to the sound of [session], off. */
+        private fun plain(session: Int) {
+            runCatching { if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(session)?.setEnabled(false) }
+            runCatching { if (AutomaticGainControl.isAvailable()) AutomaticGainControl.create(session)?.setEnabled(false) }
+            runCatching { if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(session)?.setEnabled(false) }
+        }
+    }
+}
+
+/** Sound made [times] louder, and as much less than that as keeps its peaks within [MOST]: back to it over a second or so. */
+internal class SoundGain(private val times: Float) {
+    private var peak = 0f
+
+    /** The first [samples] in [pcm] (16 bits each), whatever its position, which stays. */
+    fun raise(pcm: ByteBuffer, samples: Int) {
+        val at = pcm.duplicate().order(ByteOrder.nativeOrder())
+        for (i in 0 until samples) {
+            val loud = at.getShort(i * 2) * times
+            peak = maxOf(abs(loud), peak * FALL)
+            val out = if (peak > MOST) loud * (MOST / peak) else loud
+            at.putShort(i * 2, out.toInt().toShort())
+        }
+    }
+
+    private companion object {
+        const val MOST = 29_000f
+        const val FALL = 0.99998f   // a sample: to 0.4 of it in a second
     }
 }
 

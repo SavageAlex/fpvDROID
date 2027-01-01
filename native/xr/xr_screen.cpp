@@ -24,6 +24,9 @@ namespace {
 
 constexpr float kDistance = 2.f;      // m: about where a Quest's lenses focus, so that the eyes agree with the picture
 constexpr float kDegPerSecond = 25;   // the size, with the stick all the way
+constexpr float kLightPerSecond = 0.6f;  // the room's brightness, with the stick all the way
+constexpr float kLabelDeg = 3.5f;        // how tall the label looks
+constexpr float kLabelAbove = 60;        // a picture taller than this (degrees) has the label in it, not above it
 constexpr float kStickDead = 0.4f;    // a stick that is only touched changes nothing
 constexpr double kHoldSeconds = 0.8;  // a button has to be held: a controller knocked in flight must not take the picture
 constexpr float kDegree = 3.14159265f / 180;
@@ -62,8 +65,9 @@ XrPosef in_front_of(const XrPosef &head) {
 class Session {
 public:
   Session(JavaVM *vm, jobject activity, const XrScreenOptions &o, const XrScreenEvents &on, const std::atomic<bool> &stop,
-          const std::atomic<float> &aspect)
-      : _vm(vm), _activity(activity), _fastest(o.fastest), _on(on), _stop(stop), _aspect(aspect), _room_wanted(o.room),
+          const std::atomic<float> &aspect, XrLabel &label)
+      : _vm(vm), _activity(activity), _fastest(o.fastest), _on(on), _stop(stop), _aspect(aspect), _label(label), _room_wanted(o.room),
+        _light(std::clamp(o.room_light, kXrRoomLightMin, 1.f)),
         _height(std::clamp(o.height_deg, kXrHeightMin, kXrHeightMax)) {}
 
   // Until it is told to stop, the headset ends it, or something fails (what, else "").
@@ -224,6 +228,8 @@ private:
       return ok(xrCreateAction(_actions, &a, &to), "setting up the controllers");
     };
     if (!make(_size, XR_ACTION_TYPE_FLOAT_INPUT, "size", "Size") ||
+        !make(_dim, XR_ACTION_TYPE_FLOAT_INPUT, "dim", "Brightness of the room") ||
+        !make(_record, XR_ACTION_TYPE_BOOLEAN_INPUT, "capture", "Start or stop recording") ||
         !make(_lock, XR_ACTION_TYPE_BOOLEAN_INPUT, "lock", "Follow the head or stand still") ||
         !make(_see_room, XR_ACTION_TYPE_BOOLEAN_INPUT, "room", "Show or hide the room") ||
         !make(_back, XR_ACTION_TYPE_BOOLEAN_INPUT, "back", "Back to the menu"))
@@ -233,6 +239,9 @@ private:
         {_lock, path("/user/hand/left/input/x/click")},      {_lock, path("/user/hand/right/input/a/click")},
         {_back, path("/user/hand/left/input/y/click")},      {_back, path("/user/hand/right/input/b/click")},
         {_see_room, path("/user/hand/left/input/trigger/value")}, {_see_room, path("/user/hand/right/input/trigger/value")},
+        {_dim, path("/user/hand/left/input/thumbstick/x")},  {_dim, path("/user/hand/right/input/thumbstick/x")},
+        {_record, path("/user/hand/left/input/thumbstick/click")},
+        {_record, path("/user/hand/right/input/thumbstick/click")},
     };
     XrInteractionProfileSuggestedBinding s{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
     s.interactionProfile = path("/interaction_profiles/oculus/touch_controller");
@@ -380,8 +389,74 @@ private:
       if (pause) note(pause(_cameras), "pausing the cameras");
     }
     _room_on = on;
+    _light_set = -1;
     KP_LOGI("vr: the room is %s", on ? "seen" : "hidden");
   }
+  // How bright the room is: its layer shines through that much, over the black behind it.
+  void light_room() {
+    if (!_room_on || _light == _light_set) return;
+    _light_set = _light;
+    XrPassthroughStyleFB style{XR_TYPE_PASSTHROUGH_STYLE_FB};
+    style.textureOpacityFactor = _light;
+    if (const auto set = function<PFN_xrPassthroughLayerSetStyleFB>("xrPassthroughLayerSetStyleFB"))
+      note(set(_room_layer, &style), "the room's brightness");
+  }
+
+  // The label, where another has been set, into the next image of its swapchain. Where that fails there is none.
+  void take_label() {
+    std::vector<uint8_t> rgba;
+    {
+      std::lock_guard<std::mutex> l(_label.m);
+      if (!std::exchange(_label.changed, false)) return;
+      rgba = _label.rgba;
+    }
+    _label_up = false;
+    if (rgba.empty() || _label_failed) return;
+    _label_up = draw_label(rgba);
+    if (!_label_up) {
+      _label_failed = true;
+      KP_LOGW("vr: no label above the picture");
+    }
+  }
+  bool draw_label(const std::vector<uint8_t> &rgba) {
+    if (_label_chain == XR_NULL_HANDLE && !make_label()) return false;
+    uint32_t i = 0;
+    XrSwapchainImageWaitInfo wait{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO};
+    wait.timeout = XR_INFINITE_DURATION;
+    if (!room_ok(xrAcquireSwapchainImage(_label_chain, nullptr, &i), "the label's image") ||
+        !room_ok(xrWaitSwapchainImage(_label_chain, &wait), "the label's image"))
+      return false;
+    glBindTexture(GL_TEXTURE_2D, _label_images[i].image);
+    // OpenGL ES has the bottom row first
+    constexpr size_t kRow = static_cast<size_t>(kXrLabelWidth) * 4;
+    std::vector<uint8_t> up(rgba.size());
+    for (int y = 0; y < kXrLabelHeight; y++)
+      std::memcpy(&up[y * kRow], &rgba[(kXrLabelHeight - 1 - y) * kRow], kRow);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, kXrLabelWidth, kXrLabelHeight, GL_RGBA, GL_UNSIGNED_BYTE, up.data());
+    glBindTexture(GL_TEXTURE_2D, 0);
+    return room_ok(xrReleaseSwapchainImage(_label_chain, nullptr), "the label's image");
+  }
+  bool make_label() {
+    uint32_t n = 0;
+    if (!room_ok(xrEnumerateSwapchainFormats(_session, 0, &n, nullptr), "the label's format")) return false;
+    std::vector<int64_t> formats(n);
+    if (!room_ok(xrEnumerateSwapchainFormats(_session, n, &n, formats.data()), "the label's format")) return false;
+    const auto can = [&](int64_t f) { return std::find(formats.begin(), formats.end(), f) != formats.end(); };
+    XrSwapchainCreateInfo info{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+    info.usageFlags = XR_SWAPCHAIN_USAGE_SAMPLED_BIT | XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT |
+                      XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT;
+    info.format = can(GL_SRGB8_ALPHA8) ? GL_SRGB8_ALPHA8 : GL_RGBA8;
+    info.width = kXrLabelWidth;
+    info.height = kXrLabelHeight;
+    info.sampleCount = info.faceCount = info.arraySize = info.mipCount = 1;
+    if (!room_ok(xrCreateSwapchain(_session, &info, &_label_chain), "the label's images")) return false;
+    if (!room_ok(xrEnumerateSwapchainImages(_label_chain, 0, &n, nullptr), "the label's images")) return false;
+    _label_images.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_OPENGL_ES_KHR});
+    return room_ok(xrEnumerateSwapchainImages(_label_chain, n, &n,
+                                              reinterpret_cast<XrSwapchainImageBaseHeader *>(_label_images.data())),
+                   "the label's images");
+  }
+
   bool room_ok(XrResult r, const char *what) {
     note(r, what);
     return XR_SUCCEEDED(r);
@@ -410,6 +485,8 @@ private:
     _last_t = now;
     buttons(now, dt, t.predictedDisplayTime);
     show_room();
+    light_room();
+    take_label();
 
     XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
     // A Surface's buffers have their top row first, and with OpenGL ES the compositor takes a layer's first row for the
@@ -432,11 +509,23 @@ private:
     XrCompositionLayerPassthroughFB room{XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB};
     room.flags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
     room.layerHandle = _room_layer;
+    XrCompositionLayerQuad label{XR_TYPE_COMPOSITION_LAYER_QUAD};
+    label.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    label.space = quad.space;
+    label.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+    label.subImage.swapchain = _label_chain;
+    label.subImage.imageRect.extent = {kXrLabelWidth, kXrLabelHeight};
+    label.size.height = 2 * kDistance * std::tan(kLabelDeg * kDegree / 2);
+    label.size.width = label.size.height * kXrLabelWidth / kXrLabelHeight;
+    label.pose = quad.pose;  // (upright, so that up is up)
+    label.pose.position.y += quad.size.height / 2 + label.size.height * (_height > kLabelAbove ? -0.7f : 0.7f);
+
     // from back to front
-    const XrCompositionLayerBaseHeader *layers[2];
+    const XrCompositionLayerBaseHeader *layers[3];
     uint32_t n = 0;
     if (_room_on) layers[n++] = reinterpret_cast<const XrCompositionLayerBaseHeader *>(&room);
     layers[n++] = reinterpret_cast<const XrCompositionLayerBaseHeader *>(&quad);
+    if (_label_up) layers[n++] = reinterpret_cast<const XrCompositionLayerBaseHeader *>(&label);
     XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
     end.displayTime = t.predictedDisplayTime;
     end.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;  // (with the room too: it is a layer)
@@ -452,30 +541,46 @@ private:
     return XR_SUCCEEDED(xrGetActionStateBoolean(_session, &g, &s)) && s.isActive && s.currentState;
   }
 
+  float stick_at(XrAction a) {
+    XrActionStateGetInfo g{XR_TYPE_ACTION_STATE_GET_INFO};
+    g.action = a;
+    XrActionStateFloat f{XR_TYPE_ACTION_STATE_FLOAT};
+    return XR_SUCCEEDED(xrGetActionStateFloat(_session, &g, &f)) && f.isActive ? f.currentState : 0;
+  }
+
   void buttons(double now, float dt, XrTime at) {
-    float stick = 0;
-    bool lock = false, back = false, room = false;
+    float stick = 0, side = 0;
+    bool lock = false, back = false, room = false, record = false;
     if (_focused) {
       const XrActiveActionSet active{_actions, XR_NULL_PATH};
       XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
       sync.countActiveActionSets = 1;
       sync.activeActionSets = &active;
       if (xrSyncActions(_session, &sync) == XR_SUCCESS) {
-        XrActionStateGetInfo g{XR_TYPE_ACTION_STATE_GET_INFO};
-        g.action = _size;
-        XrActionStateFloat f{XR_TYPE_ACTION_STATE_FLOAT};
-        if (XR_SUCCEEDED(xrGetActionStateFloat(_session, &g, &f)) && f.isActive) stick = f.currentState;
+        stick = stick_at(_size);
+        side = stick_at(_dim);
+        record = pressed(_record);
         lock = pressed(_lock);
         back = pressed(_back);
         room = pressed(_see_room);
       }
     }
+    // one thing at a time: what the stick is pushed along most, and neither while it is pressed
+    (std::abs(stick) >= std::abs(side) ? side : stick) = 0;
+    if (record) stick = side = 0;
     if (std::abs(stick) > kStickDead) {
       _height = std::clamp(_height + stick * kDegPerSecond * dt, kXrHeightMin, kXrHeightMax);
       _resized = true;
     } else if (std::exchange(_resized, false)) {
       _on.height(_height);
     }
+    if (std::abs(side) > kStickDead && _room_on) {
+      _light = std::clamp(_light + side * kLightPerSecond * dt, kXrRoomLightMin, 1.f);
+      _relit = true;
+    } else if (std::exchange(_relit, false)) {
+      _on.room_light(_light);
+    }
+    if (_record_held.update(record, now)) _on.record();
     if (_lock_held.update(lock, now)) {
       XrSpaceLocation head{XR_TYPE_SPACE_LOCATION};
       constexpr XrSpaceLocationFlags kKnown = XR_SPACE_LOCATION_ORIENTATION_VALID_BIT | XR_SPACE_LOCATION_POSITION_VALID_BIT;
@@ -496,6 +601,7 @@ private:
   void finish() {
     give_surface(false);
     drop_room();
+    if (_label_chain != XR_NULL_HANDLE) xrDestroySwapchain(_label_chain);
     if (_swapchain != XR_NULL_HANDLE) xrDestroySwapchain(_swapchain);
     if (_head != XR_NULL_HANDLE) xrDestroySpace(_head);
     if (_room != XR_NULL_HANDLE) xrDestroySpace(_room);
@@ -517,6 +623,7 @@ private:
   const XrScreenEvents &_on;
   const std::atomic<bool> &_stop;
   const std::atomic<float> &_aspect;
+  XrLabel &_label;
   std::string _error;
   bool _over = false;     // the headset asked for the end
   bool _running = false;  // between xrBeginSession and xrEndSession
@@ -528,7 +635,7 @@ private:
   XrSession _session = XR_NULL_HANDLE;
   XrActionSet _actions = XR_NULL_HANDLE;
   XrAction _size = XR_NULL_HANDLE, _lock = XR_NULL_HANDLE, _back = XR_NULL_HANDLE,
-           _see_room = XR_NULL_HANDLE;
+           _see_room = XR_NULL_HANDLE, _dim = XR_NULL_HANDLE, _record = XR_NULL_HANDLE;
   XrSpace _head = XR_NULL_HANDLE, _room = XR_NULL_HANDLE;
   XrSwapchain _swapchain = XR_NULL_HANDLE;
   jobject _surface = nullptr;
@@ -545,7 +652,12 @@ private:
   bool _room_wanted, _room_on = false;  // on: its layer runs
   XrPassthroughFB _cameras = XR_NULL_HANDLE;
   XrPassthroughLayerFB _room_layer = XR_NULL_HANDLE;
-  HeldButton _lock_held, _back_held, _room_held;
+  float _light, _light_set = -1;  // the room's brightness, and the one its layer has (-1: not told)
+  bool _relit = false;
+  XrSwapchain _label_chain = XR_NULL_HANDLE;
+  std::vector<XrSwapchainImageOpenGLESKHR> _label_images;
+  bool _label_up = false, _label_failed = false;
+  HeldButton _lock_held, _back_held, _room_held, _record_held;
   double _last_t = 0;
 };
 
@@ -554,7 +666,7 @@ private:
 XrScreen::XrScreen(JavaVM *vm, jobject activity, const XrScreenOptions &options, XrScreenEvents events)
     : _th([this, vm, activity, options, on = std::move(events)] {
         on.thread(true);
-        const std::string error = Session(vm, activity, options, on, _stop, _aspect).run();
+        const std::string error = Session(vm, activity, options, on, _stop, _aspect, _label).run();
         if (!_stop) on.ended(error);
         on.thread(false);
       }) {}
@@ -562,6 +674,13 @@ XrScreen::XrScreen(JavaVM *vm, jobject activity, const XrScreenOptions &options,
 XrScreen::~XrScreen() {
   _stop = true;
   _th.join();
+}
+
+void XrScreen::set_label(const uint8_t *rgba) {
+  std::lock_guard<std::mutex> l(_label.m);
+  if (rgba) _label.rgba.assign(rgba, rgba + static_cast<size_t>(kXrLabelWidth) * kXrLabelHeight * 4);
+  else _label.rgba.clear();
+  _label.changed = true;
 }
 
 }  // namespace kp

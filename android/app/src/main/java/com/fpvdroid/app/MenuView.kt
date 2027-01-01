@@ -631,6 +631,13 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
                 PillButton(context, str(R.string.vr_enter)).apply { setOnClickListener { on.onVr() } }))
             p.addView(SettingRow(context, str(R.string.vr_room), str(R.string.vr_room_detail),
                 Toggle(context, s.vrRoom) { v -> s.vrRoom = v }))
+            lateinit var light: SettingRow
+            light = SettingRow(context, str(R.string.vr_room_light), str(R.string.percent, percent(s.vrRoomLight)),
+                Slider(context, 0.05f, 1f, s.vrRoomLight, 1f, false) { v, _ ->   // (from kXrRoomLightMin)
+                    s.vrRoomLight = v
+                    light.detailView.text = str(R.string.percent, percent(v))
+                }.sized(dpi(216f)))
+            p.addView(light)
             return p
         }
         p.addView(SettingRow(context, str(R.string.goggles), str(R.string.goggles_detail),

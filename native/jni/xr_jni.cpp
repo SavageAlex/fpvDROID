@@ -22,7 +22,7 @@ extern "C" {
 
 JNIEXPORT jlong JNICALL Java_com_fpvdroid_app_XrScreen_nativeStart(JNIEnv *env, jobject self, jobject activity,
                                                                    jfloat height_deg, jboolean fastest,
-                                                                   jboolean room) {
+                                                                   jboolean room, jfloat room_light) {
   JavaVM *vm = nullptr;
   if (env->GetJavaVM(&vm) != JNI_OK) return 0;
   const jclass c = env->GetObjectClass(self);
@@ -30,9 +30,11 @@ JNIEXPORT jlong JNICALL Java_com_fpvdroid_app_XrScreen_nativeStart(JNIEnv *env, 
   const jmethodID refresh = env->GetMethodID(c, "onNativeRefresh", "(F)V");
   const jmethodID height = env->GetMethodID(c, "onNativeHeight", "(F)V");
   const jmethodID room_set = env->GetMethodID(c, "onNativeRoom", "(Z)V");
+  const jmethodID light = env->GetMethodID(c, "onNativeRoomLight", "(F)V");
+  const jmethodID record = env->GetMethodID(c, "onNativeRecord", "()V");
   const jmethodID back = env->GetMethodID(c, "onNativeBack", "()V");
   const jmethodID ended = env->GetMethodID(c, "onNativeEnded", "(Ljava/lang/String;)V");
-  if (!surface || !refresh || !height || !room_set || !back || !ended) return 0;  // (Java has the exception)
+  if (!surface || !refresh || !height || !room_set || !light || !record || !back || !ended) return 0;  // (Java has the exception)
 
   auto held = std::make_unique<Held>();
   held->self = env->NewGlobalRef(self);
@@ -63,6 +65,8 @@ JNIEXPORT jlong JNICALL Java_com_fpvdroid_app_XrScreen_nativeStart(JNIEnv *env, 
   on.refresh = [=](float hz) { call(refresh, jdouble{hz}); };  // (a float goes through ... as a double)
   on.height = [=](float deg) { call(height, jdouble{deg}); };
   on.room = [=](bool seen) { call(room_set, jint{seen}); };  // (and a boolean as an int)
+  on.room_light = [=](float l) { call(light, jdouble{l}); };
+  on.record = [=] { call(record); };
   on.back = [=] { call(back); };
   on.ended = [=](const std::string &why) {
     if (JNIEnv *e = *its) {
@@ -72,13 +76,23 @@ JNIEXPORT jlong JNICALL Java_com_fpvdroid_app_XrScreen_nativeStart(JNIEnv *env, 
     }
   };
   held->screen = std::make_unique<kp::XrScreen>(vm, held->activity,
-                                                kp::XrScreenOptions{.height_deg = height_deg, .fastest = fastest != 0, .room = room != 0},
+                                                kp::XrScreenOptions{.height_deg = height_deg, .fastest = fastest != 0,
+                                                                    .room = room != 0, .room_light = room_light},
                                                 std::move(on));
   return reinterpret_cast<jlong>(held.release());
 }
 
 JNIEXPORT void JNICALL Java_com_fpvdroid_app_XrScreen_nativeAspect(JNIEnv *, jobject, jlong handle, jfloat aspect) {
   if (auto *held = reinterpret_cast<Held *>(handle)) held->screen->set_aspect(aspect);
+}
+
+// pixels: a direct buffer of the label's size (kXrLabelWidth x kXrLabelHeight, RGBA), or null for no label.
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_XrScreen_nativeLabel(JNIEnv *env, jobject, jlong handle, jobject pixels) {
+  auto *held = reinterpret_cast<Held *>(handle);
+  if (!held) return;
+  const void *at = pixels ? env->GetDirectBufferAddress(pixels) : nullptr;
+  if (at && env->GetDirectBufferCapacity(pixels) < jlong{kp::kXrLabelWidth} * kp::kXrLabelHeight * 4) return;
+  held->screen->set_label(static_cast<const uint8_t *>(at));
 }
 
 // Returns once the session is over and nothing draws on its Surface.

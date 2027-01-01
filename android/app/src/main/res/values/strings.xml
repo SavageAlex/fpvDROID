@@ -155,6 +155,8 @@
     <string name="vr_enter">Enter VR</string>
     <string name="vr_room">Passthrough</string>
     <string name="vr_room_detail">Your surroundings around the picture in VR, else black. Hold a trigger in VR to switch</string>
+    <string name="vr_room_light">Passthrough brightness</string>
+    <string name="vr_nothing_to_record">No picture to record</string>
     <!-- %1$s: what went wrong, in OpenXR's words -->
     <string name="vr_failed">VR did not start: %1$s</string>
     <!-- with Goggles on, in place of Size -->

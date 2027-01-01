@@ -121,7 +121,7 @@ internal class DvrClip(private val context: Context, private val std: VideoStd, 
     private fun saveClip(): String {
         checkRoom()
         val name = "fpvDROID-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS")) + ".mp4"
-        val sound = if (mic) MicSound.start() else null   // (first: it takes a moment to be heard)
+        val sound = if (mic) MicSound.start(context) else null   // (first: it takes a moment to be heard)
         val cut = try {
             DvrFolder.shared.put(context, name, "video/mp4") { uri ->
                 checkNotNull(context.contentResolver.openFileDescriptor(uri, "rw")).use { encode(it.fileDescriptor, sound) }

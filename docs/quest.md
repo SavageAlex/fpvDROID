@@ -27,12 +27,17 @@ look for them.
 | Controller | |
 |---|---|
 | Stick up / down | Picture larger / smaller (kept) |
+| Stick left / right | Surroundings darker / brighter (kept) |
+| Stick pressed in, held | Start / stop recording |
 | A or X, held | Picture stands still in the room; again: follows the head |
 | Trigger, held | Surroundings seen / black (kept) |
 | B or Y, held | Back to the panel |
 
 The buttons have to be held for 0.8 s, so that a controller knocked in flight does not take the picture away. The controllers
 can be put away: the picture needs none. Choose the channel on the panel first. Auto-record works in VR.
+
+While a clip is recorded, **REC** and its length stand above the picture, and the clip's name once it is saved. With **Record
+microphone** on, the headset's microphones are taken without noise reduction, as far as it lets an app have that.
 
 If the adapter drops out, the colour bars come up and the app opens it again by itself. Why it dropped out is said on the
 panel only.

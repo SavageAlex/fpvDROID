@@ -578,7 +578,10 @@ open class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
     private fun watchingOnScreen() = foreground && mode == Mode.WATCH
 
     /** What the DVR has to say ([dvr]). */
-    private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+    protected open fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
+
+    /** The DVR at each status poll. */
+    protected open fun onRecordState(state: RecordState) {}
 
     override fun onPicture() = applyPicture()
 
@@ -674,6 +677,7 @@ open class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         applyView()   // the picture's shape, as the status just said it, on the system picked
         // closed, the menu still shows its status line over the picture
         menu.render(if (running && menu.showsSpectrum) st.copy(spectrum = spectrum()) else st)
+        onRecordState(dvr.state)
     }
 
     /** What the radio has seen of the span the Spectrum tab shows. */
