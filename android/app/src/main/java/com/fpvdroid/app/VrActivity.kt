@@ -20,7 +20,12 @@ class VrActivity : MainActivity(), XrScreen.Events {
     override fun onCreate(savedInstanceState: Bundle?) {
         showing = true
         super.onCreate(savedInstanceState)
-        xr = XrScreen(this, engine, settings.vrHeight, settings.maxScreenHz, this)
+        xr = XrScreen(this, engine, settings.vrHeight, settings.maxScreenHz, settings.vrRoom, this)
+        xr?.setAspect(settings.aspect)
+    }
+
+    override fun onViewGiven(view: ViewOpts) {
+        xr?.setAspect(view.aspect)
     }
 
     override fun onDestroy() {
@@ -36,6 +41,10 @@ class VrActivity : MainActivity(), XrScreen.Events {
 
     override fun onXrHeight(deg: Float) {
         settings.vrHeight = deg
+    }
+
+    override fun onXrRoom(seen: Boolean) {
+        settings.vrRoom = seen
     }
 
     override fun onXrBack() = leave()

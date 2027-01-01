@@ -1,7 +1,8 @@
 # fpvDROID on a Meta Quest 3
 
 The same app, built with `-Pquest`. In the headset's home it is a panel, with the menu as on a phone. **View → Enter VR**
-shows the picture alone, in front of your eyes and following your head, as in FPV goggles.
+shows the picture in front of your eyes and following your head, as in FPV goggles, with your surroundings around it
+(**View → Passthrough**) or black.
 
 **Experimental.** It runs on a Quest 3, with a TP-Link Archer T3U Plus; little of it has been tried there so far.
 
@@ -27,6 +28,7 @@ look for them.
 |---|---|
 | Stick up / down | Picture larger / smaller (kept) |
 | A or X, held | Picture stands still in the room; again: follows the head |
+| Trigger, held | Surroundings seen / black (kept) |
 | B or Y, held | Back to the panel |
 
 The buttons have to be held for 0.8 s, so that a controller knocked in flight does not take the picture away. The controllers

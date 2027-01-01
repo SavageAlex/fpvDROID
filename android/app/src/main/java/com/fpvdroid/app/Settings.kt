@@ -119,6 +119,7 @@ class Settings(private val prefs: SharedPreferences) {
     var eyeOffsetX by pref("eye_offset_x", 0f)               // both left .. right: ±EYE_OFFSET_X_MAX of the width
     var eyeOffsetY by pref("eye_offset_y", 0f)               // both down .. up: ±EYE_OFFSET_Y_MAX of the height
     var vrHeight by pref("vr_height", 40f)                   // VR: how tall the 16:9 screen looks, in degrees (XrScreen)
+    var vrRoom by pref("vr_room", true)                      // VR: the room is seen around the picture; false: black
     var brightnessSet by pref("brightness_set", false)       // false: the phone's own brightness
     var brightness by pref("brightness", 1f)                 // when it is not: 0..1 along the slider (pictureBrightness)
     // picture

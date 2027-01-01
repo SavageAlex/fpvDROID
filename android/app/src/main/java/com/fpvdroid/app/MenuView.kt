@@ -629,6 +629,8 @@ class MenuView(ctx: Context, private val s: Settings, private val on: Listener) 
         if (BuildConfig.QUEST) {   // a headset of its own, not one that holds a phone
             p.addView(SettingRow(context, str(R.string.vr), str(R.string.vr_detail),
                 PillButton(context, str(R.string.vr_enter)).apply { setOnClickListener { on.onVr() } }))
+            p.addView(SettingRow(context, str(R.string.vr_room), str(R.string.vr_room_detail),
+                Toggle(context, s.vrRoom) { v -> s.vrRoom = v }))
             return p
         }
         p.addView(SettingRow(context, str(R.string.goggles), str(R.string.goggles_detail),

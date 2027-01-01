@@ -377,7 +377,11 @@ open class MainActivity : Activity(), MenuView.Listener, UsbLink.Events {
         engine.setView(view)
         if (view.aspect != viewGiven?.aspect && ::menu.isInitialized) menu.requestLayout()   // the preview takes its shape
         viewGiven = view
+        onViewGiven(view)
     }
+
+    /** The engine lays the picture out as [view] from now on. */
+    protected open fun onViewGiven(view: ViewOpts) {}
 
     /** The picture fills the screen ([MenuView.pictureFull]), or sits in the menu's preview over the black backdrop. */
     private fun showPicture() {

@@ -21,16 +21,18 @@ struct Held {
 extern "C" {
 
 JNIEXPORT jlong JNICALL Java_com_fpvdroid_app_XrScreen_nativeStart(JNIEnv *env, jobject self, jobject activity,
-                                                                   jfloat height_deg, jboolean fastest) {
+                                                                   jfloat height_deg, jboolean fastest,
+                                                                   jboolean room) {
   JavaVM *vm = nullptr;
   if (env->GetJavaVM(&vm) != JNI_OK) return 0;
   const jclass c = env->GetObjectClass(self);
   const jmethodID surface = env->GetMethodID(c, "onNativeSurface", "(Landroid/view/Surface;II)V");
   const jmethodID refresh = env->GetMethodID(c, "onNativeRefresh", "(F)V");
   const jmethodID height = env->GetMethodID(c, "onNativeHeight", "(F)V");
+  const jmethodID room_set = env->GetMethodID(c, "onNativeRoom", "(Z)V");
   const jmethodID back = env->GetMethodID(c, "onNativeBack", "()V");
   const jmethodID ended = env->GetMethodID(c, "onNativeEnded", "(Ljava/lang/String;)V");
-  if (!surface || !refresh || !height || !back || !ended) return 0;  // (Java has the exception)
+  if (!surface || !refresh || !height || !room_set || !back || !ended) return 0;  // (Java has the exception)
 
   auto held = std::make_unique<Held>();
   held->self = env->NewGlobalRef(self);
@@ -60,6 +62,7 @@ JNIEXPORT jlong JNICALL Java_com_fpvdroid_app_XrScreen_nativeStart(JNIEnv *env, 
   on.surface = [=](jobject s) { call(surface, s, jint{kp::kXrSurfaceWidth}, jint{kp::kXrSurfaceHeight}); };
   on.refresh = [=](float hz) { call(refresh, jdouble{hz}); };  // (a float goes through ... as a double)
   on.height = [=](float deg) { call(height, jdouble{deg}); };
+  on.room = [=](bool seen) { call(room_set, jint{seen}); };  // (and a boolean as an int)
   on.back = [=] { call(back); };
   on.ended = [=](const std::string &why) {
     if (JNIEnv *e = *its) {
@@ -69,9 +72,13 @@ JNIEXPORT jlong JNICALL Java_com_fpvdroid_app_XrScreen_nativeStart(JNIEnv *env, 
     }
   };
   held->screen = std::make_unique<kp::XrScreen>(vm, held->activity,
-                                                kp::XrScreenOptions{.height_deg = height_deg, .fastest = fastest != 0},
+                                                kp::XrScreenOptions{.height_deg = height_deg, .fastest = fastest != 0, .room = room != 0},
                                                 std::move(on));
   return reinterpret_cast<jlong>(held.release());
+}
+
+JNIEXPORT void JNICALL Java_com_fpvdroid_app_XrScreen_nativeAspect(JNIEnv *, jobject, jlong handle, jfloat aspect) {
+  if (auto *held = reinterpret_cast<Held *>(handle)) held->screen->set_aspect(aspect);
 }
 
 // Returns once the session is over and nothing draws on its Surface.

@@ -61,8 +61,9 @@ XrPosef in_front_of(const XrPosef &head) {
 
 class Session {
 public:
-  Session(JavaVM *vm, jobject activity, const XrScreenOptions &o, const XrScreenEvents &on, const std::atomic<bool> &stop)
-      : _vm(vm), _activity(activity), _fastest(o.fastest), _on(on), _stop(stop),
+  Session(JavaVM *vm, jobject activity, const XrScreenOptions &o, const XrScreenEvents &on, const std::atomic<bool> &stop,
+          const std::atomic<float> &aspect)
+      : _vm(vm), _activity(activity), _fastest(o.fastest), _on(on), _stop(stop), _aspect(aspect), _room_wanted(o.room),
         _height(std::clamp(o.height_deg, kXrHeightMin, kXrHeightMax)) {}
 
   // Until it is told to stop, the headset ends it, or something fails (what, else "").
@@ -136,6 +137,8 @@ private:
     for (const char *name : use)
       if (!has(name)) return fail((std::string("this headset's OpenXR has no ") + name).c_str());
     _has_refresh = has(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
+    _has_room = has(XR_FB_PASSTHROUGH_EXTENSION_NAME);
+    if (_has_room) use.push_back(XR_FB_PASSTHROUGH_EXTENSION_NAME);
     _has_perf = has(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
     _has_layout = has(XR_FB_COMPOSITION_LAYER_IMAGE_LAYOUT_EXTENSION_NAME);
     if (_has_layout) use.push_back(XR_FB_COMPOSITION_LAYER_IMAGE_LAYOUT_EXTENSION_NAME);
@@ -159,7 +162,16 @@ private:
 
     XrSystemGetInfo get{XR_TYPE_SYSTEM_GET_INFO};
     get.formFactor = XR_FORM_FACTOR_HEAD_MOUNTED_DISPLAY;
-    return ok(xrGetSystem(_instance, &get, &_system), "looking for the headset");
+    if (!ok(xrGetSystem(_instance, &get, &_system), "looking for the headset")) return false;
+    if (_has_room) {
+      XrSystemPassthroughProperties2FB cameras{XR_TYPE_SYSTEM_PASSTHROUGH_PROPERTIES2_FB};
+      XrSystemProperties system{XR_TYPE_SYSTEM_PROPERTIES};
+      system.next = &cameras;
+      _has_room = XR_SUCCEEDED(xrGetSystemProperties(_instance, _system, &system)) &&
+                  (cameras.capabilities & XR_PASSTHROUGH_CAPABILITY_BIT_FB);
+    }
+    if (!_has_room) KP_LOGW("vr: this headset does not show the room");
+    return true;
   }
 
   // OpenXR wants a GL context to go with the session, though nothing is drawn with it.
@@ -213,12 +225,14 @@ private:
     };
     if (!make(_size, XR_ACTION_TYPE_FLOAT_INPUT, "size", "Size") ||
         !make(_lock, XR_ACTION_TYPE_BOOLEAN_INPUT, "lock", "Follow the head or stand still") ||
+        !make(_see_room, XR_ACTION_TYPE_BOOLEAN_INPUT, "room", "Show or hide the room") ||
         !make(_back, XR_ACTION_TYPE_BOOLEAN_INPUT, "back", "Back to the menu"))
       return false;
     const XrActionSuggestedBinding to[] = {
         {_size, path("/user/hand/left/input/thumbstick/y")}, {_size, path("/user/hand/right/input/thumbstick/y")},
         {_lock, path("/user/hand/left/input/x/click")},      {_lock, path("/user/hand/right/input/a/click")},
         {_back, path("/user/hand/left/input/y/click")},      {_back, path("/user/hand/right/input/b/click")},
+        {_see_room, path("/user/hand/left/input/trigger/value")}, {_see_room, path("/user/hand/right/input/trigger/value")},
     };
     XrInteractionProfileSuggestedBinding s{XR_TYPE_INTERACTION_PROFILE_SUGGESTED_BINDING};
     s.interactionProfile = path("/interaction_profiles/oculus/touch_controller");
@@ -260,6 +274,14 @@ private:
         state_changed(reinterpret_cast<const XrEventDataSessionStateChanged &>(e).state);
       } else if (e.type == XR_TYPE_EVENT_DATA_DISPLAY_REFRESH_RATE_CHANGED_FB) {
         _on.refresh(reinterpret_cast<const XrEventDataDisplayRefreshRateChangedFB &>(e).toDisplayRefreshRate);
+      } else if (e.type == XR_TYPE_EVENT_DATA_PASSTHROUGH_STATE_CHANGED_FB) {
+        const auto flags = reinterpret_cast<const XrEventDataPassthroughStateChangedFB &>(e).flags;
+        KP_LOGW("vr: the room's state changed: %x", static_cast<unsigned>(flags));
+        if (flags & XR_PASSTHROUGH_STATE_CHANGED_NON_RECOVERABLE_ERROR_BIT_FB) _has_room = false;
+        // (made again by the next frame, if it can be)
+        if (flags & (XR_PASSTHROUGH_STATE_CHANGED_NON_RECOVERABLE_ERROR_BIT_FB |
+                     XR_PASSTHROUGH_STATE_CHANGED_REINIT_REQUIRED_BIT_FB))
+          drop_room();
       } else if (e.type == XR_TYPE_EVENT_DATA_INSTANCE_LOSS_PENDING) {
         fail("the headset's OpenXR is going away");
       }
@@ -329,6 +351,56 @@ private:
     if (get && XR_SUCCEEDED(get(_session, &now)) && now > 0) _on.refresh(now);
   }
 
+  // The room behind the picture, on or off as wanted. Paused while off, so that the cameras cost nothing. Where anything of
+  // it fails it is black instead: the picture goes on.
+  void show_room() {
+    const bool on = _room_wanted && _has_room;
+    if (on == _room_on) return;
+    if (on && _cameras == XR_NULL_HANDLE) {
+      const auto make = function<PFN_xrCreatePassthroughFB>("xrCreatePassthroughFB");
+      const auto make_layer = function<PFN_xrCreatePassthroughLayerFB>("xrCreatePassthroughLayerFB");
+      XrPassthroughCreateInfoFB c{XR_TYPE_PASSTHROUGH_CREATE_INFO_FB};
+      c.flags = XR_PASSTHROUGH_IS_RUNNING_AT_CREATION_BIT_FB;
+      if (!make || !make_layer || !room_ok(make(_session, &c, &_cameras), "the cameras")) return give_up_room();
+      XrPassthroughLayerCreateInfoFB l{XR_TYPE_PASSTHROUGH_LAYER_CREATE_INFO_FB};
+      l.passthrough = _cameras;
+      l.flags = XR_PASSTHROUGH_IS_RUNNING_AT_CREATION_BIT_FB;
+      l.purpose = XR_PASSTHROUGH_LAYER_PURPOSE_RECONSTRUCTION_FB;
+      if (!room_ok(make_layer(_session, &l, &_room_layer), "the room's layer")) return give_up_room();
+    } else if (on) {
+      const auto start = function<PFN_xrPassthroughStartFB>("xrPassthroughStartFB");
+      const auto resume = function<PFN_xrPassthroughLayerResumeFB>("xrPassthroughLayerResumeFB");
+      if (!start || !resume || !room_ok(start(_cameras), "starting the cameras") ||
+          !room_ok(resume(_room_layer), "showing the room"))
+        return give_up_room();
+    } else {
+      const auto pause = function<PFN_xrPassthroughPauseFB>("xrPassthroughPauseFB");
+      const auto pause_layer = function<PFN_xrPassthroughLayerPauseFB>("xrPassthroughLayerPauseFB");
+      if (pause_layer) note(pause_layer(_room_layer), "hiding the room");
+      if (pause) note(pause(_cameras), "pausing the cameras");
+    }
+    _room_on = on;
+    KP_LOGI("vr: the room is %s", on ? "seen" : "hidden");
+  }
+  bool room_ok(XrResult r, const char *what) {
+    note(r, what);
+    return XR_SUCCEEDED(r);
+  }
+  void give_up_room() {
+    KP_LOGW("vr: the room cannot be shown");
+    _has_room = false;
+    drop_room();
+  }
+  void drop_room() {
+    if (_room_layer != XR_NULL_HANDLE)
+      if (const auto f = function<PFN_xrDestroyPassthroughLayerFB>("xrDestroyPassthroughLayerFB")) f(_room_layer);
+    if (_cameras != XR_NULL_HANDLE)
+      if (const auto f = function<PFN_xrDestroyPassthroughFB>("xrDestroyPassthroughFB")) f(_cameras);
+    _room_layer = XR_NULL_HANDLE;
+    _cameras = XR_NULL_HANDLE;
+    _room_on = false;
+  }
+
   void frame() {
     XrFrameState t{XR_TYPE_FRAME_STATE};
     if (!ok(xrWaitFrame(_session, nullptr, &t), "waiting for the next frame")) return;
@@ -337,6 +409,7 @@ private:
     const float dt = _last_t > 0 ? std::clamp(static_cast<float>(now - _last_t), 0.f, 0.1f) : 0.f;
     _last_t = now;
     buttons(now, dt, t.predictedDisplayTime);
+    show_room();
 
     XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD};
     // A Surface's buffers have their top row first, and with OpenGL ES the compositor takes a layer's first row for the
@@ -347,18 +420,28 @@ private:
     quad.space = _follows ? _head : _room;
     quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
     quad.subImage.swapchain = _swapchain;
-    quad.subImage.imageRect.extent = {kXrSurfaceWidth, kXrSurfaceHeight};
+    // the part of the Surface the picture is on, without the black bars beside a 4:3 one
+    const int w = std::clamp(static_cast<int>(std::lround(kXrSurfaceHeight * _aspect.load())), 1, kXrSurfaceWidth);
+    quad.subImage.imageRect.offset = {(kXrSurfaceWidth - w) / 2, 0};
+    quad.subImage.imageRect.extent = {w, kXrSurfaceHeight};
     quad.pose = _placed;
     if (_follows) quad.pose = {{0, 0, 0, 1}, {0, 0, -kDistance}};
     quad.size.height = 2 * kDistance * std::tan(_height * kDegree / 2);
-    quad.size.width = quad.size.height * kXrSurfaceWidth / kXrSurfaceHeight;
+    quad.size.width = quad.size.height * static_cast<float>(w) / kXrSurfaceHeight;
 
-    const auto *layer = reinterpret_cast<const XrCompositionLayerBaseHeader *>(&quad);
+    XrCompositionLayerPassthroughFB room{XR_TYPE_COMPOSITION_LAYER_PASSTHROUGH_FB};
+    room.flags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    room.layerHandle = _room_layer;
+    // from back to front
+    const XrCompositionLayerBaseHeader *layers[2];
+    uint32_t n = 0;
+    if (_room_on) layers[n++] = reinterpret_cast<const XrCompositionLayerBaseHeader *>(&room);
+    layers[n++] = reinterpret_cast<const XrCompositionLayerBaseHeader *>(&quad);
     XrFrameEndInfo end{XR_TYPE_FRAME_END_INFO};
     end.displayTime = t.predictedDisplayTime;
-    end.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;
-    end.layerCount = t.shouldRender ? 1 : 0;
-    end.layers = &layer;
+    end.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE;  // (with the room too: it is a layer)
+    end.layerCount = t.shouldRender ? n : 0;
+    end.layers = layers;
     ok(xrEndFrame(_session, &end), "showing a frame");
   }
 
@@ -371,7 +454,7 @@ private:
 
   void buttons(double now, float dt, XrTime at) {
     float stick = 0;
-    bool lock = false, back = false;
+    bool lock = false, back = false, room = false;
     if (_focused) {
       const XrActiveActionSet active{_actions, XR_NULL_PATH};
       XrActionsSyncInfo sync{XR_TYPE_ACTIONS_SYNC_INFO};
@@ -384,6 +467,7 @@ private:
         if (XR_SUCCEEDED(xrGetActionStateFloat(_session, &g, &f)) && f.isActive) stick = f.currentState;
         lock = pressed(_lock);
         back = pressed(_back);
+        room = pressed(_see_room);
       }
     }
     if (std::abs(stick) > kStickDead) {
@@ -402,11 +486,16 @@ private:
         _follows = false;
       }
     }
+    if (_room_held.update(room, now) && _has_room) {
+      _room_wanted = !_room_wanted;
+      _on.room(_room_wanted);
+    }
     if (_back_held.update(back, now)) _on.back();
   }
 
   void finish() {
     give_surface(false);
+    drop_room();
     if (_swapchain != XR_NULL_HANDLE) xrDestroySwapchain(_swapchain);
     if (_head != XR_NULL_HANDLE) xrDestroySpace(_head);
     if (_room != XR_NULL_HANDLE) xrDestroySpace(_room);
@@ -427,17 +516,19 @@ private:
   const bool _fastest;
   const XrScreenEvents &_on;
   const std::atomic<bool> &_stop;
+  const std::atomic<float> &_aspect;
   std::string _error;
   bool _over = false;     // the headset asked for the end
   bool _running = false;  // between xrBeginSession and xrEndSession
   bool _focused = false;  // the controllers are ours
-  bool _has_refresh = false, _has_perf = false, _has_layout = false;
+  bool _has_refresh = false, _has_perf = false, _has_layout = false, _has_room = false;
 
   XrInstance _instance = XR_NULL_HANDLE;
   XrSystemId _system = XR_NULL_SYSTEM_ID;
   XrSession _session = XR_NULL_HANDLE;
   XrActionSet _actions = XR_NULL_HANDLE;
-  XrAction _size = XR_NULL_HANDLE, _lock = XR_NULL_HANDLE, _back = XR_NULL_HANDLE;
+  XrAction _size = XR_NULL_HANDLE, _lock = XR_NULL_HANDLE, _back = XR_NULL_HANDLE,
+           _see_room = XR_NULL_HANDLE;
   XrSpace _head = XR_NULL_HANDLE, _room = XR_NULL_HANDLE;
   XrSwapchain _swapchain = XR_NULL_HANDLE;
   jobject _surface = nullptr;
@@ -451,7 +542,10 @@ private:
   bool _resized = false;
   bool _follows = true;  // the screen goes with the head, as in goggles; else it stands at _placed
   XrPosef _placed{{0, 0, 0, 1}, {0, 0, -kDistance}};
-  HeldButton _lock_held, _back_held;
+  bool _room_wanted, _room_on = false;  // on: its layer runs
+  XrPassthroughFB _cameras = XR_NULL_HANDLE;
+  XrPassthroughLayerFB _room_layer = XR_NULL_HANDLE;
+  HeldButton _lock_held, _back_held, _room_held;
   double _last_t = 0;
 };
 
@@ -460,7 +554,7 @@ private:
 XrScreen::XrScreen(JavaVM *vm, jobject activity, const XrScreenOptions &options, XrScreenEvents events)
     : _th([this, vm, activity, options, on = std::move(events)] {
         on.thread(true);
-        const std::string error = Session(vm, activity, options, on, _stop).run();
+        const std::string error = Session(vm, activity, options, on, _stop, _aspect).run();
         if (!_stop) on.ended(error);
         on.thread(false);
       }) {}

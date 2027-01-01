@@ -151,8 +151,10 @@
     <string name="goggles_detail">Two pictures side by side, one for each eye in goggles that hold a phone</string>
     <!-- in the build for a Meta Quest, in place of Goggles -->
     <string name="vr">VR</string>
-    <string name="vr_detail">The picture alone, right in front of your eyes. Hold B or Y to come back here</string>
+    <string name="vr_detail">The picture right in front of your eyes. Hold B or Y to come back here</string>
     <string name="vr_enter">Enter VR</string>
+    <string name="vr_room">Passthrough</string>
+    <string name="vr_room_detail">Your surroundings around the picture in VR, else black. Hold a trigger in VR to switch</string>
     <!-- %1$s: what went wrong, in OpenXR's words -->
     <string name="vr_failed">VR did not start: %1$s</string>
     <!-- with Goggles on, in place of Size -->

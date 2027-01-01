@@ -19,9 +19,11 @@ namespace kp {
 struct XrScreenOptions {
   float height_deg = 40;  // how tall the 16:9 screen looks, in degrees (kXrHeightMin..kXrHeightMax)
   bool fastest = true;    // the headset is asked for its highest refresh rate
+  bool room = false;      // the room is seen around the picture, through the headset's cameras; else black
 };
 inline constexpr float kXrHeightMin = 20, kXrHeightMax = 75;
-// The Surface: 16:9, as HDZero's largest picture is; a 4:3 one stands between black bars, which nobody sees on black.
+// The Surface: 16:9, as HDZero's largest picture is; a 4:3 one stands between black bars, which are left out of
+// the layer (XrScreen::set_aspect).
 inline constexpr int kXrSurfaceWidth = 1920, kXrSurfaceHeight = 1080;
 
 // All of these are called on the XrScreen's own thread.
@@ -31,6 +33,7 @@ struct XrScreenEvents {
                                          // last one once this returns
   std::function<void(float)> refresh;    // the headset's refresh rate (Hz)
   std::function<void(float)> height;     // the size was changed with the stick (to be kept)
+  std::function<void(bool)> room;        // the room was switched on or off with the trigger (to be kept)
   std::function<void()> back;            // B or Y was held: back to the menu
   // It ended by itself: "" when the headset asked for it (the app was quit), else what went wrong. Not after ~XrScreen.
   std::function<void(const std::string &)> ended;
@@ -43,11 +46,14 @@ public:
   XrScreen(JavaVM *vm, jobject activity, const XrScreenOptions &options, XrScreenEvents events);
   // Ends the session and waits for that. Not from one of the events.
   ~XrScreen();
+  // The shape of the picture on the Surface, where it is laid out to fit (16:9 until this says otherwise). Any thread.
+  void set_aspect(float aspect) { _aspect = aspect; }
   XrScreen(const XrScreen &) = delete;
   XrScreen &operator=(const XrScreen &) = delete;
 
 private:
   std::atomic<bool> _stop{false};
+  std::atomic<float> _aspect{16.f / 9};
   std::thread _th;
 };
 
