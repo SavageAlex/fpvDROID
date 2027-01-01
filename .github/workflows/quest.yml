@@ -16,7 +16,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # where Gradle makes and looks for the debug key: a folder of its own, so that the cache below finds it
-      ANDROID_USER_HOME: ${{ github.workspace }}/../quest-key
+      ANDROID_USER_HOME: /home/runner/quest-key
     steps:
       - uses: actions/checkout@v6
 
@@ -39,7 +39,7 @@ jobs:
           restore-keys: gradle-
       - uses: actions/cache@v6
         with:
-          path: ${{ github.workspace }}/../quest-key/debug.keystore
+          path: /home/runner/quest-key/debug.keystore
           key: quest-debug-key-2
 
       - run: mkdir -p "$ANDROID_USER_HOME"
